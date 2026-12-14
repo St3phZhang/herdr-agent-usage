@@ -350,11 +350,6 @@ pub(crate) fn resolved_quota_bar(explicit: Option<QuotaBarMode>) -> QuotaBarMode
         .unwrap_or_default()
 }
 
-/// Hand Herdr the Agent view the user asked for, or give the panel back.
-///
-/// Never fatal. The rows and collectors are already written by the time this
-/// runs, and a panel that kept its old ordering is a cosmetic disagreement —
-/// failing the whole `--apply` over it would be worse than reporting it.
 /// The order that should actually be installed.
 ///
 /// Quota-bar mode leaves the Agent panel native. A view left over from sidebar
@@ -368,6 +363,11 @@ fn installed_agent_order(order: AgentOrder, quota_bar: QuotaBarMode) -> AgentOrd
     }
 }
 
+/// Hand Herdr the Agent view the user asked for, or give the panel back.
+///
+/// Never fatal. The rows and collectors are already written by the time this
+/// runs, and a panel that kept its old ordering is a cosmetic disagreement —
+/// failing the whole `--apply` over it would be worse than reporting it.
 pub(crate) fn apply_agent_order(order: AgentOrder) {
     let order = installed_agent_order(order, resolved_quota_bar(None));
     let result = if order.owns_view() {
