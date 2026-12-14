@@ -13,6 +13,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   remaining percentage and reset time instead of replacing them with `stale`
   after two minutes. A payload that omits `rate_limits` still keeps the
   previous window at its old age.
+- **Shared Claude quota.** Tabs on one recorded Claude account take the
+  tightest sample in the newest 5h/7d reset generation instead of whichever
+  tab redrew its statusLine last. An idle tab repeating an old `100%` no
+  longer flips the sidebar or quota bar away from the account's real usage;
+  a new reset generation still replaces the old one immediately.
 - **Sidebar grouping.** A pane that is not the Space head keeps
   `Provider/model` beside its icon. That text is the unbold `$quota_member`
   cell of the identity row; the bold provider cell stays empty, so Herdr does

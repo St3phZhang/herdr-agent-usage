@@ -839,13 +839,20 @@ impl ProviderSnapshot {
 
     /// The session whose quota window a pane on `session_id` shows.
     ///
-    /// A Claude session on a recorded account shows the newest reading of any
-    /// session on that same account: the 5h/7d windows belong to the account,
-    /// and an idle tab would otherwise keep a stale reading while a sibling has
-    /// a fresh one. Compare each period independently: a newer 5h reading must
-    /// not replace a fresher 7d reading. A tie keeps the pane's own session.
-    /// A session without an account digest keeps its own windows, because
-    /// nothing proves who pays.
+    /// A Claude session on a recorded account shows the account's least
+    /// optimistic current reading. The 5h/7d windows belong to the account,
+    /// and usage can only grow inside one allowance window, so the sample with
+    /// the highest used percentage in the newest reset generation is the
+    /// tightest true lower bound.
+    ///
+    /// `observed_at_unix` cannot order samples across sessions: an idle tab
+    /// repeats its last percentage on every statusLine redraw, which keeps the
+    /// timestamp fresh without proving the percentage is recent. Ranking by
+    /// the sample itself also keeps the display stable while such an idle tab
+    /// redraws. Compare each period independently, keep a dated sample ahead
+    /// of an undated legacy one, and keep the pane's own session on a full
+    /// tie. A session without an account digest stays on its own windows,
+    /// because nothing proves who pays.
     fn quota_session_for_lookup<'a>(
         &'a self,
         session_id: &'a str,
@@ -855,31 +862,42 @@ impl ProviderSnapshot {
         let Some(account) = self.account_for_session(session_id) else {
             return Some(session_id);
         };
-        let freshness = |id: &str| {
-            self.session_quota_observations
+        let rank = |id: &str| {
+            let window = window_in(self.session_windows.get(id)?, kind)?;
+            let dated = self
+                .session_quota_observations
                 .get(id)
                 .into_iter()
                 .flatten()
                 .find(|observation| observation.kind == kind)
                 .and_then(|observation| observation.observed_at_unix)
+                .is_some();
+            Some((
+                window.resets_at.map(ResetAt::unix_seconds),
+                dated,
+                window.used_percent,
+            ))
         };
-        let own = freshness(session_id);
-        let has_window = |id: &str| {
-            self.session_windows
-                .get(id)
-                .is_some_and(|windows| window_in(windows, kind).is_some())
+        let compare = |left: &(Option<u64>, bool, f64), right: &(Option<u64>, bool, f64)| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
+                .then_with(|| left.2.total_cmp(&right.2))
         };
-        let own_has_window = has_window(session_id);
-        let newest = self
+        let own = rank(session_id);
+        let best = self
             .session_accounts
             .iter()
-            .filter(|(id, digest)| {
-                digest.as_str() == account && id.as_str() != session_id && has_window(id)
-            })
-            .map(|(id, _)| (freshness(id), id.as_str()))
-            .filter(|(seen, _)| !own_has_window || *seen > own)
-            .max();
-        Some(newest.map_or(session_id, |(_, id)| id))
+            .filter(|(id, digest)| digest.as_str() == account && id.as_str() != session_id)
+            .filter_map(|(id, _)| rank(id).map(|rank| (rank, id.as_str())))
+            .max_by(|(left, left_id), (right, right_id)| {
+                compare(left, right).then_with(|| right_id.cmp(left_id))
+            });
+        match (own, best) {
+            (Some(own), Some((best, id))) if compare(&best, &own).is_gt() => Some(id),
+            (None, Some((_, id))) => Some(id),
+            _ => Some(session_id),
+        }
     }
 
     /// Return the model for a pane's session.
@@ -1933,6 +1951,83 @@ mod tests {
                 .used_percent,
             90.0
         );
+    }
+
+    #[test]
+    fn claude_account_quota_uses_the_highest_usage_sample_not_the_latest_redraw() {
+        let mut snapshot = ProviderSnapshot::new(Provider::Claude, vec![], 400).session_local();
+        for (session, used) in [("idle", 0.0), ("busy", 69.0)] {
+            snapshot.session_windows.insert(
+                session.to_string(),
+                vec![quota_window(WindowKind::Weekly, used, 20_000)],
+            );
+            snapshot
+                .session_accounts
+                .insert(session.to_string(), "claude:same".to_string());
+        }
+        // The idle tab redrew last, but its stale 0% is not newer evidence:
+        // both samples describe the same weekly window.
+        snapshot.session_quota_observations.insert(
+            "idle".to_string(),
+            vec![SessionQuotaObservation {
+                kind: WindowKind::Weekly,
+                observed_at_unix: Some(390),
+                api_generation: None,
+            }],
+        );
+        snapshot.session_quota_observations.insert(
+            "busy".to_string(),
+            vec![SessionQuotaObservation {
+                kind: WindowKind::Weekly,
+                observed_at_unix: Some(100),
+                api_generation: None,
+            }],
+        );
+
+        for session in ["idle", "busy"] {
+            assert_eq!(
+                snapshot
+                    .windows_for_session(Some(session))
+                    .first()
+                    .unwrap()
+                    .used_percent,
+                69.0
+            );
+        }
+    }
+
+    #[test]
+    fn claude_account_quota_follows_the_new_window_generation() {
+        let mut snapshot = ProviderSnapshot::new(Provider::Claude, vec![], 400).session_local();
+        for (session, used, reset) in [("old", 69.0, 20_000), ("new", 0.0, 30_000)] {
+            snapshot.session_windows.insert(
+                session.to_string(),
+                vec![quota_window(WindowKind::Weekly, used, reset)],
+            );
+            snapshot
+                .session_accounts
+                .insert(session.to_string(), "claude:same".to_string());
+            snapshot.session_quota_observations.insert(
+                session.to_string(),
+                vec![SessionQuotaObservation {
+                    kind: WindowKind::Weekly,
+                    observed_at_unix: Some(390),
+                    api_generation: None,
+                }],
+            );
+        }
+
+        for session in ["old", "new"] {
+            assert_eq!(
+                snapshot
+                    .windows_for_session(Some(session))
+                    .first()
+                    .unwrap()
+                    .used_percent,
+                0.0,
+                "the fresh window generation must win after a weekly reset"
+            );
+        }
     }
 
     #[test]

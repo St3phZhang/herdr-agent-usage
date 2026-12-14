@@ -867,12 +867,13 @@ fn concurrent_claude_accounts_keep_their_own_quota_windows() {
 }
 
 #[test]
-fn claude_panes_on_the_same_profile_keep_their_own_observations() {
+fn claude_panes_on_the_same_profile_share_the_least_remaining_reading() {
     let state = tempdir().unwrap();
     let profile = state.path().join("claude-profile");
     fs::create_dir_all(&profile).unwrap();
-    // Claude's global account metadata is a hint, not serving-account proof.
-    // Even a plausible UUID must not authorize cross-session quota sharing.
+    // The digest of the session's own CLAUDE_CONFIG_DIR is the serving-account
+    // proof. Both tabs bill the same subscription, so neither may show a
+    // rosier percentage than the other tab has already observed.
     fs::write(
         profile.join(".claude.json"),
         r#"{"oauthAccount":{"accountUuid":"same-looking-account","organizationUuid":"org-1"}}"#,
@@ -910,7 +911,7 @@ fn claude_panes_on_the_same_profile_keep_their_own_observations() {
         .find(|line| line.contains("w2:p1"))
         .expect("live pane reported");
     assert!(
-        idle_report.contains("quota_5h_normal=5h 95%"),
+        idle_report.contains("quota_5h_danger=5h 8%"),
         "{idle_report}"
     );
     assert!(

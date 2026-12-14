@@ -1061,10 +1061,10 @@ mod tests {
     }
 
     /// The tab that carries a shared row may be the idle one. On a proven
-    /// shared account it shows the sibling's fresh reading, not its own
+    /// shared account it shows the sibling's tighter reading, not its own
     /// five-minute-old one.
     #[test]
-    fn claude_sessions_on_one_account_show_the_newest_reading() {
+    fn claude_sessions_on_one_account_show_the_least_remaining_reading() {
         let mut snapshot = ProviderSnapshot::new(Provider::Claude, vec![], 100).session_local();
         claude_session(&mut snapshot, "idle", 10.0, 100, Some("claude:a"));
         claude_session(&mut snapshot, "busy", 40.0, 390, Some("claude:a"));
@@ -1079,10 +1079,10 @@ mod tests {
         assert_eq!(five_hour_at(&snapshot, 400, "unstamped"), "5h stale 5m");
     }
 
-    /// When every tab on the account is old, the newest reading still wins
-    /// and says how old it is.
+    /// When every tab on the account is old, the highest-usage reading still
+    /// wins and says how old it is.
     #[test]
-    fn claude_sessions_on_one_stale_account_show_the_newest_stale_reading() {
+    fn claude_sessions_on_one_stale_account_show_the_least_remaining_stale_reading() {
         let mut snapshot = ProviderSnapshot::new(Provider::Claude, vec![], 100).session_local();
         claude_session(&mut snapshot, "older", 10.0, 100, Some("claude:a"));
         claude_session(&mut snapshot, "newer", 40.0, 280, Some("claude:a"));
@@ -1168,13 +1168,16 @@ mod tests {
     }
 
     #[test]
-    fn equal_claude_window_timestamps_keep_each_panes_own_reading() {
+    fn equal_claude_window_timestamps_prefer_the_higher_usage_sample() {
         let mut snapshot = ProviderSnapshot::new(Provider::Claude, vec![], 100).session_local();
         claude_session(&mut snapshot, "a", 10.0, 390, Some("claude:same"));
         claude_week(&mut snapshot, "a", 20.0, 400);
         claude_session(&mut snapshot, "b", 40.0, 390, Some("claude:same"));
         claude_week(&mut snapshot, "b", 50.0, 100);
-        assert!(five_hour_at(&snapshot, 410, "a").contains("90%"));
+        // Two samples of one account window, both redrawn at the same tick:
+        // usage cannot go down inside a window, so 40% used is the true floor
+        // for both panes.
+        assert!(five_hour_at(&snapshot, 410, "a").contains("60%"));
         assert!(five_hour_at(&snapshot, 410, "b").contains("60%"));
     }
 
