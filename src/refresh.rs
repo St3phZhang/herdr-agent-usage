@@ -535,7 +535,9 @@ fn run_internal(
 /// respawns the watcher. Event/focus/watch ticks stay off this path.
 fn restore_quota_agent_view(cache: &CacheStore) {
     let order = crate::configure::resolved_agent_order(None, Some(cache));
-    if order.owns_view() {
+    // In quota-bar mode this clears any view left behind by sidebar mode;
+    // otherwise it re-installs the user's chosen order after a Herdr restart.
+    if order.owns_view() || crate::configure::resolved_quota_bar(None).is_on() {
         crate::configure::apply_agent_order(order);
     }
 }

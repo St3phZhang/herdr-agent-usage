@@ -24,6 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its 5h/7d/30d windows, even when the sidebar would nest it under a vendor
   head. The bar keeps its reading when the head tab is idle or closes;
   nesting is still applied when the sidebar owns the rows.
+- **Quota bar navigation.** While the quota bar is on, configure, startup, and
+  forced refresh clear the plugin's Agent view instead of re-installing a
+  leftover `Quota by space` order. The native Agents panel keeps Herdr's own
+  activity order; switching back to the sidebar still restores the chosen
+  order.
 - **Sidebar grouping.** A pane that is not the Space head keeps
   `Provider/model` beside its icon. That text is the unbold `$quota_member`
   cell of the identity row; the bold provider cell stays empty, so Herdr does

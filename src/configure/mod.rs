@@ -355,7 +355,21 @@ pub(crate) fn resolved_quota_bar(explicit: Option<QuotaBarMode>) -> QuotaBarMode
 /// Never fatal. The rows and collectors are already written by the time this
 /// runs, and a panel that kept its old ordering is a cosmetic disagreement —
 /// failing the whole `--apply` over it would be worse than reporting it.
+/// The order that should actually be installed.
+///
+/// Quota-bar mode leaves the Agent panel native. A view left over from sidebar
+/// mode must not come back through a later forced refresh or startup, so every
+/// caller is coerced to Herdr's own order while the bar is on.
+fn installed_agent_order(order: AgentOrder, quota_bar: QuotaBarMode) -> AgentOrder {
+    if quota_bar.is_on() {
+        AgentOrder::Default
+    } else {
+        order
+    }
+}
+
 pub(crate) fn apply_agent_order(order: AgentOrder) {
+    let order = installed_agent_order(order, resolved_quota_bar(None));
     let result = if order.owns_view() {
         crate::herdr::set_agent_view(order)
     } else {
@@ -398,6 +412,22 @@ pub(crate) fn resolved_row_gap(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quota_bar_mode_never_installs_a_plugin_agent_view() {
+        assert_eq!(
+            installed_agent_order(AgentOrder::Quota, QuotaBarMode::On),
+            AgentOrder::Default
+        );
+        assert_eq!(
+            installed_agent_order(AgentOrder::Tabs, QuotaBarMode::On),
+            AgentOrder::Default
+        );
+        assert_eq!(
+            installed_agent_order(AgentOrder::Quota, QuotaBarMode::Off),
+            AgentOrder::Quota
+        );
+    }
 
     #[test]
     fn only_the_complete_selection_may_touch_shared_state() {
