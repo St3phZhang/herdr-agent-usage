@@ -17,7 +17,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tightest sample in the newest 5h/7d reset generation instead of whichever
   tab redrew its statusLine last. An idle tab repeating an old `100%` no
   longer flips the sidebar or quota bar away from the account's real usage;
-  a new reset generation still replaces the old one immediately.
+  a new reset generation still replaces the old one immediately. A fresh
+  report of the same window from any tab keeps that sample current, so the
+  tightest reading does not age into `stale` while an idle tab ticks.
+- **Quota bar pane coverage.** In quota-bar mode every live pane publishes
+  its 5h/7d/30d windows, even when the sidebar would nest it under a vendor
+  head. The bar keeps its reading when the head tab is idle or closes;
+  nesting is still applied when the sidebar owns the rows.
 - **Sidebar grouping.** A pane that is not the Space head keeps
   `Provider/model` beside its icon. That text is the unbold `$quota_member`
   cell of the identity row; the bold provider cell stays empty, so Herdr does

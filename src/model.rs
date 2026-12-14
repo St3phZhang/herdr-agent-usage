@@ -953,6 +953,14 @@ impl ProviderSnapshot {
 
     /// Return freshness evidence for one Claude session-local quota window.
     ///
+    /// The value can come from a busy sibling while another tab keeps
+    /// redrawing the same account window. Usage only grows inside a window, so
+    /// a newer report of the same reset generation is fresh evidence for that
+    /// window even when its percentage is lower. Report the newest such
+    /// observation; otherwise the tightest reading would turn `stale` exactly
+    /// while an idle tab is proving the window is still current.
+    ///
+    /// A report from another reset generation says nothing about this window.
     /// Other providers and non-session-local snapshots deliberately have no
     /// observation record here.
     pub fn quota_observation_for_session(
@@ -963,11 +971,34 @@ impl ProviderSnapshot {
         if self.provider != Provider::Claude || !self.session_quota_only {
             return None;
         }
-        let session_id = session_id.and_then(|id| self.quota_session_for_lookup(id, kind))?;
-        self.session_quota_observations
-            .get(session_id)?
+        let session_id = session_id.and_then(|id| self.session_for_lookup(id))?;
+        let observation = |id: &str| {
+            self.session_quota_observations
+                .get(id)?
+                .iter()
+                .find(|observation| observation.kind == kind)
+        };
+        let source = self.quota_session_for_lookup(session_id, kind)?;
+        let Some(reset) =
+            window_in(self.session_windows.get(source)?, kind).map(|window| window.resets_at)
+        else {
+            return observation(source);
+        };
+        let Some(account) = self.account_for_session(session_id) else {
+            return observation(source);
+        };
+        self.session_accounts
             .iter()
-            .find(|observation| observation.kind == kind)
+            .filter(|(id, digest)| {
+                digest.as_str() == account
+                    && self
+                        .session_windows
+                        .get(id.as_str())
+                        .and_then(|windows| window_in(windows, kind))
+                        .is_some_and(|window| window.resets_at == reset)
+            })
+            .filter_map(|(id, _)| observation(id))
+            .max_by_key(|observation| observation.observed_at_unix)
     }
 
     /// Return the quota windows for a pane's session.

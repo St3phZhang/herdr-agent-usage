@@ -1079,6 +1079,18 @@ mod tests {
         assert_eq!(five_hour_at(&snapshot, 400, "unstamped"), "5h stale 5m");
     }
 
+    #[test]
+    fn claude_sessions_on_one_account_share_the_newest_window_age() {
+        let mut snapshot = ProviderSnapshot::new(Provider::Claude, vec![], 100).session_local();
+        claude_session(&mut snapshot, "busy", 69.0, 100, Some("claude:a"));
+        claude_session(&mut snapshot, "idle", 0.0, 390, Some("claude:a"));
+
+        // The busy tab owns the tighter percentage, while the idle tab
+        // confirmed the same window most recently. Both show a current 31%.
+        assert_eq!(five_hour_at(&snapshot, 400, "busy"), "5h 31% 4h00m");
+        assert_eq!(five_hour_at(&snapshot, 400, "idle"), "5h 31% 4h00m");
+    }
+
     /// When every tab on the account is old, the highest-usage reading still
     /// wins and says how old it is.
     #[test]

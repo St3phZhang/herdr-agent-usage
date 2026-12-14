@@ -1177,6 +1177,7 @@ fn publish_pane_tokens_inner(
         &BTreeSet::new(),
     );
     let wide = !identity_is_narrow(row.shape.content_width);
+    let quota_bar = crate::configure::resolved_quota_bar(None).is_on();
     let mut reported = 0usize;
     let mut failed = Vec::new();
     for pane in panes {
@@ -1189,7 +1190,7 @@ fn publish_pane_tokens_inner(
             PaneQuotaUpdate::Clear => desired_cleared_quota(pane),
             PaneQuotaUpdate::Preserve => pane.tokens.clone(),
         };
-        let role = vendor_row_for(wide, &nesting, &pane.pane_id);
+        let role = published_role(quota_bar, vendor_row_for(wide, &nesting, &pane.pane_id));
         // A Codex helper is a separately steerable seat even when it shares
         // account quota with the workspace head. Keep its own identity line.
         let codex_child = role == VendorRow::Child && pane.harness == Harness::Codex;
@@ -1213,25 +1214,16 @@ fn publish_pane_tokens_inner(
             apply_context(&mut desired, context, sequence / 1_000, row);
         }
         fold_cache_row(&mut desired, row);
-        match role {
-            VendorRow::Head => {
-                // Share-window rows exist only in Gauges. Packed/Stacked would
-                // promote 5h/7d/30d onto names those layouts never render.
-                if row.shape.layout == crate::cli::SidebarLayout::Gauges {
-                    promote_shared_quota(&mut desired);
-                }
-                strip_vendor_head_session(&mut desired);
-            }
-            VendorRow::Child => {
-                strip_account_quota_tokens(&mut desired);
-                strip_vendor_child_extras(&mut desired);
-            }
-            VendorRow::Flat => {
-                if !pane_tokens.show_account_quota {
-                    strip_account_quota_tokens(&mut desired);
-                }
-            }
-        }
+        // In quota-bar mode the pane tokens are the bar's data source, not
+        // sidebar rows. Keep the account windows on every flat pane even when
+        // the sidebar would have hidden them behind a vendor head.
+        apply_row_role(
+            &mut desired,
+            role,
+            pane_tokens.show_account_quota,
+            row.shape.layout,
+            quota_bar,
+        );
         strip_flat_gauge_model_if_unused(&mut desired, row, role);
         apply_group_and_icon(
             &mut desired,
@@ -1652,6 +1644,52 @@ fn vendor_row_for(wide: bool, nesting: &VendorNesting, pane_id: &str) -> VendorR
         VendorRow::Head
     } else {
         VendorRow::Flat
+    }
+}
+
+/// In quota-bar mode the sidebar is Herdr's native Agents panel, so pane tokens
+/// are not sidebar rows: they are the only source the bar has. A nested child
+/// would drop its 5h/7d tokens and leave the bar depending on whichever tab
+/// happened to be the vendor head. Publish every pane flat instead, so each
+/// one carries the account reading the bar groups and merges.
+fn published_role(quota_bar: bool, role: VendorRow) -> VendorRow {
+    if quota_bar {
+        VendorRow::Flat
+    } else {
+        role
+    }
+}
+
+/// Move the rendered quota rows to the names the pane's role draws.
+///
+/// A flat pane keeps its own 5h/7d/30d names. A head keeps them too, except in
+/// Gauges where shared rows use `quota_share_*`. A child drops account quota
+/// because the row above it already shows the same account.
+fn apply_row_role(
+    desired: &mut BTreeMap<String, String>,
+    role: VendorRow,
+    show_account_quota: bool,
+    layout: crate::cli::SidebarLayout,
+    quota_bar: bool,
+) {
+    match role {
+        VendorRow::Head => {
+            // Share-window rows exist only in Gauges. Packed/Stacked would
+            // promote 5h/7d/30d onto names those layouts never render.
+            if layout == crate::cli::SidebarLayout::Gauges {
+                promote_shared_quota(desired);
+            }
+            strip_vendor_head_session(desired);
+        }
+        VendorRow::Child => {
+            strip_account_quota_tokens(desired);
+            strip_vendor_child_extras(desired);
+        }
+        VendorRow::Flat => {
+            if !show_account_quota && !quota_bar {
+                strip_account_quota_tokens(desired);
+            }
+        }
     }
 }
 
@@ -5343,6 +5381,44 @@ mod tests {
             tokens.get("quota_provider_model").map(String::as_str),
             Some("Grok/grok-4.6")
         );
+    }
+
+    #[test]
+    fn quota_bar_mode_keeps_quota_tokens_on_a_nested_claude_tab() {
+        let mut bar_tokens = BTreeMap::from([
+            ("quota_5h_normal".to_string(), "5h 100% 3h".to_string()),
+            ("quota_week_warning".to_string(), "7d 31% 3d".to_string()),
+        ]);
+        // The sidebar hides quota on a nested child, and this pane was marked
+        // as one. The bar still needs the reading, so bar mode publishes it
+        // flat with the account quota kept.
+        assert_eq!(published_role(true, VendorRow::Child), VendorRow::Flat);
+        apply_row_role(
+            &mut bar_tokens,
+            published_role(true, VendorRow::Child),
+            false,
+            crate::cli::SidebarLayout::Stacked,
+            true,
+        );
+        assert_eq!(
+            bar_tokens.get("quota_5h_normal").map(String::as_str),
+            Some("5h 100% 3h")
+        );
+        assert_eq!(
+            bar_tokens.get("quota_week_warning").map(String::as_str),
+            Some("7d 31% 3d")
+        );
+
+        let mut sidebar_tokens = bar_tokens.clone();
+        apply_row_role(
+            &mut sidebar_tokens,
+            published_role(false, VendorRow::Child),
+            true,
+            crate::cli::SidebarLayout::Stacked,
+            false,
+        );
+        assert!(!sidebar_tokens.contains_key("quota_5h_normal"));
+        assert!(!sidebar_tokens.contains_key("quota_week_warning"));
     }
 
     #[test]
